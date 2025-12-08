@@ -73,7 +73,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# --- 2. DATA PERSISTENCE (Auto-Save) ---
+# --- 2. DATA PERSISTENCE ---
 DB_FILE = "events.json"
 
 def load_data():
@@ -86,11 +86,10 @@ def load_data():
 def save_data(events):
     with open(DB_FILE, "w") as f: json.dump(events, f)
 
-# Initialize State
 if "events" not in st.session_state: st.session_state.events = load_data()
 if "selected_date" not in st.session_state: st.session_state.selected_date = datetime.date.today().isoformat()
 
-# Load API Key from Secrets or Session
+# API Key Logic
 if "api_key" not in st.session_state:
     if "GOOGLE_API_KEY" in st.secrets:
         st.session_state.api_key = st.secrets["GOOGLE_API_KEY"]
@@ -180,13 +179,11 @@ with col3:
         img_data = generate_daily_image(st.session_state.events, st.session_state.selected_date)
         st.download_button("⬇️ Download Img", data=img_data, file_name=f"schedule_{st.session_state.selected_date}.png", mime="image/png")
 
-# Filter Events
 days_events = [e for e in st.session_state.events if e['start'].split('T')[0] == st.session_state.selected_date]
 days_events.sort(key=lambda x: x['start'])
 
 # RENDER TASKS OR "CHILL" MESSAGE
 if not days_events:
-    # Custom HTML for the "Chill" card
     st.markdown("""
     <div class="chill-card">
         <span class="chill-emoji">😎</span>
@@ -201,7 +198,6 @@ else:
         title = event['title']
         desc = event['extendedProps'].get('description', '')
         color = event.get('extendedProps', {}).get('color', '#6366F1')
-        
         card = f'<div class="task-card" style="border-left-color: {color};"><div class="card-time">⏰ {start} - {end}</div><div class="card-title">{title}</div><div class="card-desc">{desc}</div></div>'
         html_content += card
     html_content += '</div>'
@@ -209,10 +205,9 @@ else:
 
 st.markdown("---")
 
-# --- 5. SIDEBAR & CALENDAR ---
+# --- 5. SIDEBAR ---
 with st.sidebar:
     st.header("⚙️ Settings")
-    
     if not st.session_state.api_key:
         st.warning("⚠️ No API Key found.")
         st.session_state.api_key = st.text_input("Enter Gemini API Key", type="password")
@@ -252,17 +247,39 @@ with st.sidebar:
         save_data([])
         st.rerun()
 
-calendar_options = { "headerToolbar": {"left": "prev,next", "center": "title", "right": "today"}, "initialView": "dayGridMonth", "height": 400, "selectable": True, "dateClick": True, "fixedWeekCount": False, "showNonCurrentDates": False }
-calendar_state = calendar(events=st.session_state.events, options=calendar_options, callbacks=['dateClick', 'eventClick'])
+# --- 6. IMPROVED CALENDAR INTERACTION ---
+calendar_options = {
+    "headerToolbar": {"left": "prev,next", "center": "title", "right": "today"},
+    "initialView": "dayGridMonth",
+    "height": 400,
+    "selectable": True, # Allows selecting empty days
+    "dateClick": True,  # Allows clicking empty days
+    "fixedWeekCount": False,
+    "showNonCurrentDates": False,
+    # Force the calendar to stay on the selected month
+    "initialDate": st.session_state.selected_date
+}
+
+# We listen for 'select' AND 'dateClick' AND 'eventClick'
+calendar_state = calendar(events=st.session_state.events, options=calendar_options, callbacks=['dateClick', 'eventClick', 'select'], key="my_calendar")
+
+# Logic: Check which event fired and update selected_date
+new_date = None
 
 if calendar_state.get("dateClick"):
-    if calendar_state["dateClick"]["date"] != st.session_state.selected_date:
-        st.session_state.selected_date = calendar_state["dateClick"]["date"]
-        st.rerun()
+    new_date = calendar_state["dateClick"]["date"].split("T")[0]
+
+if calendar_state.get("select"):
+    # 'select' returns start/end range. We just take the start date.
+    new_date = calendar_state["select"]["start"].split("T")[0]
+
 if calendar_state.get("eventClick"):
-    clicked_date = calendar_state["eventClick"]["event"]["start"].split("T")[0]
-    if clicked_date != st.session_state.selected_date:
-        st.session_state.selected_date = clicked_date
-        st.rerun()
+    new_date = calendar_state["eventClick"]["event"]["start"].split("T")[0]
+
+# If a date was clicked/selected and it's different from current, update and rerun
+if new_date and new_date != st.session_state.selected_date:
+    st.session_state.selected_date = new_date
+    st.rerun()
+
 
 
