@@ -5,11 +5,10 @@ import json
 import datetime
 import io
 import os
-import uuid
 from streamlit_calendar import calendar
 
 # --- 1. CONFIGURATION & CSS ---
-st.set_page_config(page_title="Task Manager", page_icon="📆", layout="wide")
+st.set_page_config(page_title="Modern Task Manager", page_icon="📆", layout="wide")
 
 st.markdown("""
 <style>
@@ -21,61 +20,39 @@ st.markdown("""
         color: #1F2937;
     }
     
-    /* Hide Sidebar */
+    /* Hide Default Sidebar */
     [data-testid="stSidebar"] { display: none; }
 
-    /* --- HORIZONTAL SCROLLABLE BUTTONS --- */
-    /* This makes the columns scroll sideways instead of stacking */
-    div[data-testid="column"] {
-        flex: 0 0 auto; /* Don't shrink */
-        width: 300px !important; /* Fixed card width */
-        min-width: 300px !important;
-    }
-    
-    /* The container holding the columns */
-    div[data-testid="stHorizontalBlock"] {
-        flex-wrap: nowrap; /* Force single row */
-        overflow-x: auto; /* Allow scrolling */
-        overflow-y: hidden;
-        padding-bottom: 20px;
-        gap: 20px;
-    }
-    
-    /* Scrollbar Styling */
-    div[data-testid="stHorizontalBlock"]::-webkit-scrollbar { height: 8px; }
-    div[data-testid="stHorizontalBlock"]::-webkit-scrollbar-thumb { background-color: #CBD5E1; border-radius: 10px; }
-
-    /* --- CARD BUTTON STYLING --- */
-    /* We style the standard Streamlit button to look like your Task Card */
-    div[data-testid="stHorizontalBlock"] button {
-        background-color: white;
-        border: 1px solid #E5E7EB;
-        border-left-width: 5px !important; /* Thick color border */
-        border-radius: 16px;
-        padding: 15px 20px;
-        box-shadow: 0 4px 6px rgba(0,0,0,0.05);
-        text-align: left;
-        height: 120px; /* Fixed height for uniformity */
-        width: 100%;
-        transition: transform 0.2s;
+    /* --- HORIZONTAL SLIDER --- */
+    .slider-container {
         display: flex;
-        flex-direction: column;
-        justify-content: center;
-        align-items: flex-start;
+        flex-direction: row;
+        overflow-x: auto;
+        gap: 20px;
+        padding: 10px 5px 20px 5px;
+        margin-bottom: 20px;
+        align-items: stretch;
     }
+    .slider-container::-webkit-scrollbar { height: 6px; }
+    .slider-container::-webkit-scrollbar-thumb { background-color: #CBD5E1; border-radius: 10px; }
+
+    /* --- TASK CARD --- */
+    .task-card {
+        flex: 0 0 auto;
+        width: 300px;
+        background: white;
+        border-radius: 16px;
+        padding: 20px;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        border-left-width: 5px;
+        border-left-style: solid;
+        transition: transform 0.2s;
+    }
+    .task-card:hover { transform: translateY(-3px); }
     
-    div[data-testid="stHorizontalBlock"] button:hover {
-        transform: translateY(-3px);
-        box-shadow: 0 10px 15px rgba(0,0,0,0.1);
-        border-color: #6366F1;
-        z-index: 10;
-    }
-    
-    /* Text inside buttons */
-    div[data-testid="stHorizontalBlock"] button p {
-        line-height: 1.4;
-        font-family: 'Inter', sans-serif;
-    }
+    .card-time { font-size: 13px; color: #64748B; font-weight: 600; margin-bottom: 8px; }
+    .card-title { font-size: 18px; font-weight: 700; color: #1E293B; margin-bottom: 8px; line-height: 1.3; }
+    .card-desc { font-size: 14px; color: #475569; background-color: #F1F5F9; padding: 8px; border-radius: 8px; }
 
     /* --- "JUST CHILL" CARD --- */
     .chill-card {
@@ -91,14 +68,17 @@ st.markdown("""
     .chill-text { font-size: 24px; font-weight: 700; color: #2D3748; }
 
     /* --- CALENDAR --- */
-    #calendar { background: white; border-radius: 20px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 80px; }
+    #calendar { background: white; border-radius: 20px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 50px; }
     .fc-event-title, .fc-event-time { display: none; }
     .fc-daygrid-event { height: 10px !important; width: 10px !important; border-radius: 50% !important; margin: 2px auto !important; cursor: pointer; }
+    .fc-daygrid-day-frame { min-height: 80px !important; cursor: pointer; }
     
-    /* --- FLOATING BUTTONS (Bottom) --- */
+    /* Custom Button Styling */
     .stButton>button {
         border-radius: 12px;
         font-weight: 600;
+        height: 3em;
+        transition: all 0.2s;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -116,30 +96,27 @@ def load_data():
 def save_data(events):
     with open(DB_FILE, "w") as f: json.dump(events, f)
 
+# Initialize State
 if "events" not in st.session_state: st.session_state.events = load_data()
 if "selected_date" not in st.session_state: st.session_state.selected_date = datetime.date.today().isoformat()
-# Ensure IDs exist
-for e in st.session_state.events:
-    if "id" not in e: e["id"] = str(uuid.uuid4())
-
+# Using Secrets for API Key
 if "api_key" not in st.session_state:
     st.session_state.api_key = st.secrets.get("GOOGLE_API_KEY", "")
 
-# --- 3. LOGIC & HELPERS ---
-
-def delete_task(event_id):
-    """Deletes task and saves immediately"""
-    st.session_state.events = [e for e in st.session_state.events if e["id"] != event_id]
-    save_data(st.session_state.events)
+# --- 3. HELPER FUNCTIONS ---
 
 def check_conflict(new_start, new_end, current_events):
+    """Returns a warning message if times overlap."""
     ns = datetime.datetime.fromisoformat(new_start)
     ne = datetime.datetime.fromisoformat(new_end)
+    
     for event in current_events:
         es = datetime.datetime.fromisoformat(event['start'])
         ee = datetime.datetime.fromisoformat(event['end'])
+        
+        # Overlap Logic
         if ns < ee and ne > es:
-            return f"⚠️ Conflict with: {event['title']}"
+            return f"⚠️ Conflict with: {event['title']} ({event['start'].split('T')[1][:5]} - {event['end'].split('T')[1][:5]})"
     return None
 
 def get_schedule_from_ai(image_data, key):
@@ -150,7 +127,9 @@ def get_schedule_from_ai(image_data, key):
         response = model.generate_content([prompt, image_data])
         text = response.text.replace("```json", "").replace("```", "").strip()
         return json.loads(text)
-    except: return []
+    except Exception as e:
+        st.error(f"AI Error: {e}")
+        return []
 
 def add_recurring_classes(class_data):
     new_events = []
@@ -166,7 +145,6 @@ def add_recurring_classes(class_data):
                 class_date = current_week_start + datetime.timedelta(days=target_day_num)
                 color = colors[i % len(colors)]
                 new_events.append({
-                    "id": str(uuid.uuid4()),
                     "title": item['title'],
                     "start": f"{class_date}T{item['start']}:00",
                     "end": f"{class_date}T{item['end']}:00",
@@ -180,187 +158,209 @@ def generate_daily_image(events, target_date_str):
     W, H = 600, 800
     img = Image.new('RGB', (W, H), color='#FFFFFF')
     draw = ImageDraw.Draw(img)
-    try: font_header = ImageFont.truetype("arial.ttf", 40)
-    except: font_header = ImageFont.load_default()
-    
+    try:
+        font_header = ImageFont.truetype("arial.ttf", 40)
+        font_title = ImageFont.truetype("arial.ttf", 28)
+        font_time = ImageFont.truetype("arial.ttf", 18)
+    except:
+        font_header = ImageFont.load_default()
+        font_title = ImageFont.load_default()
+        font_time = ImageFont.load_default()
     draw.rectangle([0, 0, W, 120], fill="#F8F9FC")
     date_obj = datetime.date.fromisoformat(target_date_str)
     draw.text((40, 40), date_obj.strftime("%A, %b %d"), fill='#1F2937', font=font_header)
-    
-    # Simple list rendering
-    y = 150
     todays_events = [e for e in events if e['start'].split('T')[0] == target_date_str]
     todays_events.sort(key=lambda x: x['start'])
-    
+    y = 150
+    if not todays_events: draw.text((40, y), "No tasks today! Just chill.", fill="#64748B", font=font_title)
     for event in todays_events:
+        color = event.get('extendedProps', {}).get('color', '#6366F1')
         start = event['start'].split('T')[1][:5]
-        draw.text((40, y), f"{start} - {event['title']}", fill="#000000", font=font_header)
-        y += 60
-        
+        end = event['end'].split('T')[1][:5]
+        draw.rectangle([40, y, W-40, y+100], fill="#FFFFFF", outline="#E5E7EB", width=2)
+        draw.rectangle([40, y, 50, y+100], fill=color)
+        draw.text((65, y+15), f"{start} - {end}", fill="#64748B", font=font_time)
+        draw.text((65, y+45), event['title'], fill="#1F2937", font=font_title)
+        y += 120
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
 
-# --- 4. MODALS ---
+# --- 4. DIALOGS (MODALS) ---
 
 @st.dialog("📤 Upload Schedule")
 def open_upload_modal():
     if not st.session_state.api_key:
         st.session_state.api_key = st.text_input("Gemini API Key", type="password")
+    
     uploaded_file = st.file_uploader("Select Image", type=["png", "jpg"])
-    if st.button("✨ Generate"):
-        if uploaded_file and st.session_state.api_key:
-            with st.spinner("Processing..."):
+    
+    if st.button("✨ Generate Calendar"):
+        if not st.session_state.api_key:
+            st.error("API Key required.")
+        elif not uploaded_file:
+            st.error("Please upload an image.")
+        else:
+            with st.spinner("AI is reading your schedule..."):
                 img = Image.open(uploaded_file)
                 data = get_schedule_from_ai(img, st.session_state.api_key)
                 if data:
-                    st.session_state.events.extend(add_recurring_classes(data))
+                    new_events = add_recurring_classes(data)
+                    st.session_state.events.extend(new_events)
                     save_data(st.session_state.events)
+                    st.success(f"Added {len(new_events)} events!")
                     st.rerun()
 
-@st.dialog("➕ Add Task")
+@st.dialog("➕ Add New Task")
 def open_add_task_modal():
-    t_title = st.text_input("Title")
-    t_desc = st.text_area("Note")
-    c1, c2 = st.columns(2)
-    with c1: t_date = st.date_input("Date", value=datetime.date.fromisoformat(st.session_state.selected_date))
-    with c2: t_start = st.time_input("Start Time", value=datetime.time(9, 0))
-    t_dur = st.number_input("Duration (hrs)", 0.5, 24.0, 1.0)
+    t_title = st.text_input("Task Title")
+    t_desc = st.text_area("Description")
     
-    if st.button("Save"):
+    col_d1, col_d2 = st.columns(2)
+    with col_d1: t_date = st.date_input("Date", value=datetime.date.fromisoformat(st.session_state.selected_date))
+    with col_d2: t_start = st.time_input("Start Time", value=datetime.time(9, 0))
+    
+    t_duration = st.number_input("Duration (hours)", min_value=0.5, value=1.0, step=0.5)
+    
+    if st.button("Save Task"):
         start_dt = datetime.datetime.combine(t_date, t_start)
-        end_dt = start_dt + datetime.timedelta(hours=t_dur)
-        if check_conflict(start_dt.isoformat(), end_dt.isoformat(), st.session_state.events):
-            st.warning("⚠️ Time Conflict! Click Save again to ignore.")
+        end_dt = start_dt + datetime.timedelta(hours=t_duration)
+        s_iso = start_dt.isoformat()
+        e_iso = end_dt.isoformat()
         
-        st.session_state.events.append({
-            "id": str(uuid.uuid4()),
-            "title": t_title, "start": start_dt.isoformat(), "end": end_dt.isoformat(),
-            "color": "#10B981", "extendedProps": {"description": t_desc, "color": "#10B981"}
-        })
+        # CHECK CONFLICTS
+        conflict_msg = check_conflict(s_iso, e_iso, st.session_state.events)
+        
+        if conflict_msg:
+            st.warning(conflict_msg)
+            st.info("Click 'Save Task' again to confirm if you want to overlap.")
+        
+        new_event = {
+            "title": t_title,
+            "start": s_iso,
+            "end": e_iso,
+            "color": "#10B981",
+            "extendedProps": {"description": t_desc, "color": "#10B981"}
+        }
+        st.session_state.events.append(new_event)
         save_data(st.session_state.events)
         st.session_state.selected_date = str(t_date)
+        st.success("Task Added!")
         st.rerun()
 
-@st.dialog("Task Details")
-def open_task_details(event_id):
-    # Retrieve the event fresh from state (Safety check)
-    event = next((e for e in st.session_state.events if e["id"] == event_id), None)
+@st.dialog("🗑️ Manage Task")
+def open_task_details(event_data):
+    title = event_data["title"]
+    start_str = event_data["start"]
     
-    if not event:
-        st.error("Task not found (already deleted?)")
-        if st.button("Close"): st.rerun()
-        return
-
-    st.subheader(f"{event['title']}")
+    st.subheader(f"📌 {title}")
+    
     try:
-        t_str = datetime.datetime.fromisoformat(event['start']).strftime('%I:%M %p')
-        st.write(f"⏰ **{t_str}**")
-    except: pass
+        s_dt = datetime.datetime.fromisoformat(start_str)
+        time_display = s_dt.strftime("%I:%M %p")
+        date_display = s_dt.strftime("%A, %b %d")
+        st.write(f"**When:** {date_display} at {time_display}")
+    except:
+        st.write(f"**Start:** {start_str}")
+        
+    desc = event_data.get("extendedProps", {}).get("description", "No details")
+    st.info(f"**Note:** {desc}")
     
-    st.info(event['extendedProps'].get('description', ''))
+    st.write("---")
     
-    # DELETE BUTTON
-    if st.button("🗑️ Delete Task", type="primary"):
-        delete_task(event_id)
+    if st.button("🗑️ Delete This Task", type="primary"):
+        st.session_state.events = [
+            e for e in st.session_state.events 
+            if not (e['title'] == title and e['start'] == start_str)
+        ]
+        save_data(st.session_state.events)
         st.success("Deleted!")
         st.rerun()
 
-# --- 5. UI LAYOUT ---
+# --- 5. MAIN UI ---
 
+# A. Header Section
 try: current_view_date = datetime.date.fromisoformat(st.session_state.selected_date)
 except: current_view_date = datetime.date.today()
 
-# Header
-c1, c2, c3 = st.columns([2, 1, 1])
+c1, c2, c3 = st.columns([3, 1, 1])
 with c1: st.markdown(f"### 📅 {current_view_date.strftime('%A, %b %d')}")
 with c2: 
-    if st.button("⬅️ Today"):
+    if st.button("⬅️ Jump to Today"):
         st.session_state.selected_date = datetime.date.today().isoformat()
         st.rerun()
 with c3:
     if st.session_state.events:
         img_data = generate_daily_image(st.session_state.events, st.session_state.selected_date)
-        st.download_button("⬇️ Image", data=img_data, file_name="schedule.png", mime="image/png")
+        st.download_button("⬇️ Download Image", data=img_data, file_name=f"schedule.png", mime="image/png")
 
-# SLIDER SECTION (CLICKABLE BUTTONS)
+# B. Slider Section (Top)
 days_events = [e for e in st.session_state.events if e['start'].split('T')[0] == st.session_state.selected_date]
 days_events.sort(key=lambda x: x['start'])
 
 if not days_events:
-    st.markdown("""<div class="chill-card"><span class="chill-emoji">😎</span><div class="chill-text">No tasks! Just chill.</div></div>""", unsafe_allow_html=True)
+    st.markdown("""
+    <div class="chill-card">
+        <span class="chill-emoji">😎</span>
+        <div class="chill-text">No tasks! Just chill.</div>
+    </div>
+    """, unsafe_allow_html=True)
 else:
-    # Use standard Streamlit columns, but our CSS forces them to scroll horizontally!
-    cols = st.columns(len(days_events))
-    for i, event in enumerate(days_events):
-        with cols[i]:
-            # Inject dynamic style for border color
-            color = event.get('color', '#6366F1')
-            time_s = event['start'].split('T')[1][:5]
-            
-            # The Label simulates the card content
-            btn_label = f"{time_s}\n\n{event['title']}"
-            
-            # We use a unique key for every button
-            if st.button(btn_label, key=f"top_btn_{event['id']}", use_container_width=True):
-                open_task_details(event["id"])
-            
-            # Helper to inject border color to this specific button
-            # (Note: Streamlit CSS targeting is tricky, so we rely on the generic styling above which uses blue/default borders)
+    html_content = '<div class="slider-container">'
+    for event in days_events:
+        start = event['start'].split('T')[1][:5]
+        end = event['end'].split('T')[1][:5]
+        title = event['title']
+        desc = event['extendedProps'].get('description', '')
+        color = event.get('extendedProps', {}).get('color', '#6366F1')
+        card = f'<div class="task-card" style="border-left-color: {color};"><div class="card-time">⏰ {start} - {end}</div><div class="card-title">{title}</div><div class="card-desc">{desc}</div></div>'
+        html_content += card
+    html_content += '</div>'
+    st.markdown(html_content, unsafe_allow_html=True)
 
 st.write("---")
 
-# FLOATING BUTTONS (Top of Calendar)
-cb1, cb2 = st.columns([1, 1])
-with cb1:
-    if st.button("📤 Upload Schedule", use_container_width=True): open_upload_modal()
-with cb2:
-    if st.button("➕ Add Task", type="primary", use_container_width=True): open_add_task_modal()
+# C. BUTTONS SECTION (Moved Above Calendar)
+col_btn1, col_btn2 = st.columns([1, 1])
 
-# CALENDAR
+with col_btn1:
+    if st.button("📤 Upload Schedule", use_container_width=True):
+        open_upload_modal()
+
+with col_btn2:
+    if st.button("➕ Add Task", type="primary", use_container_width=True):
+        open_add_task_modal()
+
+# D. Calendar Section (Middle)
 calendar_options = {
     "headerToolbar": {"left": "prev,next", "center": "title", "right": "today"},
     "initialView": "dayGridMonth",
     "height": 500,
     "selectable": True,
-    "dateClick": True,
+    "dateClick": True, 
     "initialDate": st.session_state.selected_date
 }
 
-cal_state = calendar(
+calendar_state = calendar(
     events=st.session_state.events, 
     options=calendar_options, 
     callbacks=['dateClick', 'eventClick', 'select'],
-    key="cal"
+    key="main_calendar"
 )
 
-# INTERACTIONS
-if cal_state.get("dateClick"):
-    clicked = cal_state["dateClick"]["date"].split("T")[0]
+# Handle Calendar Interactions
+if calendar_state.get("dateClick"):
+    clicked = calendar_state["dateClick"]["date"].split("T")[0]
     if clicked != st.session_state.selected_date:
         st.session_state.selected_date = clicked
         st.rerun()
 
-if cal_state.get("select"):
-    clicked = cal_state["select"]["start"].split("T")[0]
+if calendar_state.get("select"):
+    clicked = calendar_state["select"]["start"].split("T")[0]
     if clicked != st.session_state.selected_date:
         st.session_state.selected_date = clicked
         st.rerun()
 
-if cal_state.get("eventClick"):
-    # Safe retrieval of event ID
-    clicked_event = cal_state["eventClick"]["event"]
-    # Find matching event in our DB
-    found_id = None
-    
-    # 1. Try ID match
-    if "id" in clicked_event:
-        found_id = clicked_event["id"]
-    
-    # 2. Fallback: match title/start
-    if not found_id:
-        match = next((e for e in st.session_state.events if e["title"] == clicked_event["title"] and e["start"] == clicked_event["start"]), None)
-        if match: found_id = match["id"]
-    
-    if found_id:
-        open_task_details(found_id)
+if calendar_state.get("eventClick"):
+    event_payload = calendar_state["eventClick"]["event"]
+    open_task_details(event_payload)
