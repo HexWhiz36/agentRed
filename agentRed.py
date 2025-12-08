@@ -68,25 +68,10 @@ st.markdown("""
     .chill-text { font-size: 24px; font-weight: 700; color: #2D3748; }
 
     /* --- CALENDAR --- */
-    #calendar { background: white; border-radius: 20px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 100px; }
+    #calendar { background: white; border-radius: 20px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 50px; }
     .fc-event-title, .fc-event-time { display: none; }
     .fc-daygrid-event { height: 10px !important; width: 10px !important; border-radius: 50% !important; margin: 2px auto !important; cursor: pointer; }
     .fc-daygrid-day-frame { min-height: 80px !important; cursor: pointer; }
-    
-    /* --- ACTION BAR (Bottom) --- */
-    .action-bar {
-        position: fixed;
-        bottom: 0;
-        left: 0;
-        width: 100%;
-        background: white;
-        padding: 15px 40px;
-        box-shadow: 0 -4px 20px rgba(0,0,0,0.05);
-        z-index: 999;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
     
     /* Custom Button Styling */
     .stButton>button {
@@ -95,7 +80,6 @@ st.markdown("""
         height: 3em;
         transition: all 0.2s;
     }
-    /* Primary buttons get a specific color if needed, but Streamlit defaults are okay */
 </style>
 """, unsafe_allow_html=True)
 
@@ -130,7 +114,7 @@ def check_conflict(new_start, new_end, current_events):
         es = datetime.datetime.fromisoformat(event['start'])
         ee = datetime.datetime.fromisoformat(event['end'])
         
-        # Overlap Logic: (StartA < EndB) and (EndA > StartB)
+        # Overlap Logic
         if ns < ee and ne > es:
             return f"⚠️ Conflict with: {event['title']} ({event['start'].split('T')[1][:5]} - {event['end'].split('T')[1][:5]})"
     return None
@@ -160,7 +144,6 @@ def add_recurring_classes(class_data):
                 current_week_start = today + datetime.timedelta(weeks=week) - datetime.timedelta(days=today.weekday())
                 class_date = current_week_start + datetime.timedelta(days=target_day_num)
                 color = colors[i % len(colors)]
-                # Check conflicts for generated events? (Optional, skipping for bulk add to avoid spam)
                 new_events.append({
                     "title": item['title'],
                     "start": f"{class_date}T{item['start']}:00",
@@ -207,7 +190,6 @@ def generate_daily_image(events, target_date_str):
 
 @st.dialog("📤 Upload Schedule")
 def open_upload_modal():
-    # If no API key in secrets, ask for it here
     if not st.session_state.api_key:
         st.session_state.api_key = st.text_input("Gemini API Key", type="password")
     
@@ -224,9 +206,6 @@ def open_upload_modal():
                 data = get_schedule_from_ai(img, st.session_state.api_key)
                 if data:
                     new_events = add_recurring_classes(data)
-                    # Merge or Overwrite? Let's append for safety, or clear old? 
-                    # User asked for "Reschedule", usually implies replace. 
-                    # Let's keep existing manual tasks? For simplicity, we append.
                     st.session_state.events.extend(new_events)
                     save_data(st.session_state.events)
                     st.success(f"Added {len(new_events)} events!")
@@ -244,10 +223,8 @@ def open_add_task_modal():
     t_duration = st.number_input("Duration (hours)", min_value=0.5, value=1.0, step=0.5)
     
     if st.button("Save Task"):
-        # Calculate End Time
         start_dt = datetime.datetime.combine(t_date, t_start)
         end_dt = start_dt + datetime.timedelta(hours=t_duration)
-        
         s_iso = start_dt.isoformat()
         e_iso = end_dt.isoformat()
         
@@ -257,10 +234,7 @@ def open_add_task_modal():
         if conflict_msg:
             st.warning(conflict_msg)
             st.info("Click 'Save Task' again to confirm if you want to overlap.")
-            # Simple workaround: Checkbox to force save? 
-            # Or just let them save. For now, we show warning but proceed if they click again (standard Streamlit behavior resets warning)
         
-        # Save
         new_event = {
             "title": t_title,
             "start": s_iso,
@@ -276,16 +250,14 @@ def open_add_task_modal():
 
 @st.dialog("🗑️ Manage Task")
 def open_task_details(event_data):
-    # event_data comes from the calendar click
     title = event_data["title"]
     start_str = event_data["start"]
     
     st.subheader(f"📌 {title}")
     
-    # Format time nicely
     try:
         s_dt = datetime.datetime.fromisoformat(start_str)
-        time_display = s_dt.strftime("%I:%M %p") # 09:30 AM
+        time_display = s_dt.strftime("%I:%M %p")
         date_display = s_dt.strftime("%A, %b %d")
         st.write(f"**When:** {date_display} at {time_display}")
     except:
@@ -297,8 +269,6 @@ def open_task_details(event_data):
     st.write("---")
     
     if st.button("🗑️ Delete This Task", type="primary"):
-        # Find and remove the event
-        # We match by Title and Start Time (assuming unique enough)
         st.session_state.events = [
             e for e in st.session_state.events 
             if not (e['title'] == title and e['start'] == start_str)
@@ -350,13 +320,24 @@ else:
 
 st.write("---")
 
-# C. Calendar Section (Middle)
+# C. BUTTONS SECTION (Moved Above Calendar)
+col_btn1, col_btn2 = st.columns([1, 1])
+
+with col_btn1:
+    if st.button("📤 Upload Schedule", use_container_width=True):
+        open_upload_modal()
+
+with col_btn2:
+    if st.button("➕ Add Task", type="primary", use_container_width=True):
+        open_add_task_modal()
+
+# D. Calendar Section (Middle)
 calendar_options = {
     "headerToolbar": {"left": "prev,next", "center": "title", "right": "today"},
     "initialView": "dayGridMonth",
     "height": 500,
     "selectable": True,
-    "dateClick": True, # Critical for clicking empty days
+    "dateClick": True, 
     "initialDate": st.session_state.selected_date
 }
 
@@ -381,29 +362,5 @@ if calendar_state.get("select"):
         st.rerun()
 
 if calendar_state.get("eventClick"):
-    # Open the Delete/Details Modal
     event_payload = calendar_state["eventClick"]["event"]
     open_task_details(event_payload)
-
-# D. Bottom Action Bar (Floating Buttons Simulation)
-st.write("")
-st.write("")
-st.write("") # Spacing
-
-# We use a container at the bottom
-with st.container():
-    col_left, col_mid, col_right = st.columns([1, 3, 1])
-    
-    with col_left:
-        if st.button("📤 Upload Schedule", use_container_width=True):
-            open_upload_modal()
-            
-    with col_right:
-        if st.button("➕ Add Task", type="primary", use_container_width=True):
-            open_add_task_modal()
-
-
-
-
-
-
