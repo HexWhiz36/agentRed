@@ -6,123 +6,106 @@ import datetime
 import io
 from streamlit_calendar import calendar
 
-# --- 1. CONFIGURATION & DARK THEME CSS ---
-st.set_page_config(page_title="My AI Day Planner", page_icon="📅", layout="wide")
+# --- 1. CONFIGURATION & CSS ---
+st.set_page_config(page_title="Task Slider App", page_icon="📆", layout="wide")
 
 st.markdown("""
 <style>
-    .stApp { background-color: #0E1117; color: #FAFAFA; }
-    section[data-testid="stSidebar"] { background-color: #161B22; }
-    .stButton>button { width: 100%; border-radius: 8px; height: 3em; background-color: #238636; color: white; border: none; font-weight: bold; }
-    .stButton>button:hover { background-color: #2ea043; }
-    h1, h2, h3 { color: #FAFAFA !important; font-family: 'Helvetica', sans-serif; }
-    .stTextInput>div>div>input { background-color: #262730; color: white; }
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    
+    html, body, [class*="css"] {
+        font-family: 'Inter', sans-serif;
+        background-color: #F8F9FC;
+        color: #1F2937;
+    }
+
+    /* --- HORIZONTAL SLIDER (The "Side by Side" View) --- */
+    .slider-container {
+        display: flex;
+        flex-direction: row;
+        overflow-x: auto;
+        gap: 20px;
+        padding: 10px 5px 20px 5px;
+        margin-bottom: 20px;
+        align-items: stretch;
+    }
+    
+    /* Scrollbar styling */
+    .slider-container::-webkit-scrollbar {
+        height: 8px;
+    }
+    .slider-container::-webkit-scrollbar-thumb {
+        background-color: #CBD5E1;
+        border-radius: 10px;
+    }
+
+    /* --- TASK CARD DESIGN --- */
+    .task-card {
+        flex: 0 0 auto;
+        width: 300px; /* Fixed width ensures they sit side-by-side */
+        background: white;
+        border-radius: 16px;
+        padding: 20px;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        border-left-width: 5px;
+        border-left-style: solid;
+        transition: transform 0.2s;
+    }
+    .task-card:hover {
+        transform: translateY(-5px);
+        box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+    }
+    .card-time {
+        font-size: 13px;
+        color: #64748B;
+        font-weight: 600;
+        margin-bottom: 8px;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+    }
+    .card-title {
+        font-size: 18px;
+        font-weight: 700;
+        color: #1E293B;
+        margin-bottom: 8px;
+        line-height: 1.3;
+    }
+    .card-desc {
+        font-size: 14px;
+        color: #475569;
+        line-height: 1.5;
+        background-color: #F1F5F9;
+        padding: 8px;
+        border-radius: 8px;
+    }
+
+    /* --- COMPACT CALENDAR --- */
+    #calendar {
+        background: white;
+        border-radius: 20px;
+        padding: 20px;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    .fc-event-title, .fc-event-time { display: none; }
+    .fc-daygrid-event {
+        height: 8px !important;
+        width: 8px !important;
+        border-radius: 50% !important;
+        margin: 2px auto !important;
+    }
+    .fc-daygrid-day-frame { min-height: 80px !important; cursor: pointer; }
+    .stButton>button { border-radius: 12px; font-weight: 600; }
 </style>
 """, unsafe_allow_html=True)
 
-# --- 2. SETUP & SESSION STATE ---
+# --- 2. STATE MANAGEMENT ---
 if "events" not in st.session_state: st.session_state.events = []
 if "api_key" not in st.session_state: st.session_state.api_key = ""
+if "selected_date" not in st.session_state: 
+    st.session_state.selected_date = datetime.date.today().isoformat()
 
 # --- 3. HELPER FUNCTIONS ---
-
-# A. NEW! Modern Minimal Image Generator
-def generate_daily_image(events, target_date):
-    # Define Modern Colors
-    BG_COLOR = '#121212'      # Very dark charcoal
-    TEXT_WHITE = '#FFFFFF'
-    TEXT_GRAY = '#A0A0A0'
-    ACCENT_COLOR = '#4A90E2'  # A nice modern blue
-
-    W, H = 600, 800 # Taller, narrower canvas
-    img = Image.new('RGB', (W, H), color=BG_COLOR)
-    draw = ImageDraw.Draw(img)
-    
-    # Try to load decent fonts. Fallback to default if system lacks Arial.
-    try:
-        # Use different sizes for hierarchy
-        font_header_date = ImageFont.truetype("arial.ttf", 42)
-        font_header_sub = ImageFont.truetype("arial.ttf", 24)
-        font_title = ImageFont.truetype("arial.ttf", 28)
-        font_time = ImageFont.truetype("arial.ttf", 18)
-    except:
-        # If Arial fails, load default but try to make it readable
-        font_header_date = ImageFont.load_default()
-        font_header_sub = ImageFont.load_default()
-        font_title = ImageFont.load_default()
-        font_time = ImageFont.load_default()
-
-    # 1. Draw Modern Header (No boxes, just clean text)
-    draw.text((40, 50), "TODAY'S AGENDA", fill=ACCENT_COLOR, font=font_header_sub)
-    # Format date nicely (e.g., "Monday, Oct 25")
-    date_str = target_date.strftime("%A, %b %d")
-    draw.text((40, 85), date_str.upper(), fill=TEXT_WHITE, font=font_header_date)
-    
-    # Draw a subtle divider line
-    draw.line([(40, 150), (W-40, 150)], fill="#333333", width=2)
-
-    # 2. Filter & Sort Events
-    todays_events = []
-    for event in events:
-        if event['start'].split('T')[0] == str(target_date):
-            todays_events.append(event)
-    todays_events.sort(key=lambda x: x['start'])
-
-    # 3. Draw Events List
-    y_pos = 180
-    if not todays_events:
-        draw.text((40, y_pos), "Nothing scheduled. Enjoy the free time!", fill=TEXT_GRAY, font=font_title)
-    else:
-        for event in todays_events:
-            time_str = event['start'].split('T')[1][:5] # HH:MM
-            title = event['title']
-            
-            #--- The Minimal Event Layout ---
-            # a. Thin accent bar on the left
-            draw.rectangle([40, y_pos+5, 44, y_pos + 45], fill=ACCENT_COLOR)
-
-            # b. Time (smaller, gray)
-            draw.text((60, y_pos), time_str, fill=TEXT_GRAY, font=font_time)
-
-            # c. Title (larger, white, below time)
-            draw.text((60, y_pos + 22), title, fill=TEXT_WHITE, font=font_title)
-
-            # d. Add spacing for next item
-            y_pos += 75 
-
-    # 4. Add a tiny footer
-    draw.text((W//2 - 60, H - 40), "Generated by AI Planner", fill="#333333", font=font_time)
-
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
-
-# B. Recurring Event Logic
-def add_recurring_classes(class_data):
-    new_events = []
-    today = datetime.date.today()
-    days_map = {"Monday": 0, "Tuesday": 1, "Wednesday": 2, "Thursday": 3, "Friday": 4, "Saturday": 5, "Sunday": 6}
-
-    for week in range(4): 
-        for item in class_data:
-            try:
-                target_day_num = days_map.get(item['day'])
-                if target_day_num is None: continue 
-                current_week_start = today + datetime.timedelta(weeks=week) - datetime.timedelta(days=today.weekday())
-                class_date = current_week_start + datetime.timedelta(days=target_day_num)
-                start_iso = f"{class_date}T{item['start']}:00"
-                end_iso = f"{class_date}T{item['end']}:00"
-                new_events.append({
-                    "title": item['title'],
-                    "start": start_iso,
-                    "end": end_iso,
-                    "backgroundColor": "#1f77b4",
-                    "extendedProps": {"description": item.get('description', '')}
-                })
-            except: pass
-    return new_events
-
-# C. AI Logic
 def get_schedule_from_ai(image_data, key):
     genai.configure(api_key=key)
     model = genai.GenerativeModel("gemini-2.5-flash")
@@ -133,66 +116,181 @@ def get_schedule_from_ai(image_data, key):
         return json.loads(text)
     except: return []
 
-# --- 4. POPUP MODAL ---
-@st.dialog("Event Details")
-def show_event_details(title, start, end, desc):
-    st.subheader(f"📌 {title}")
-    st.markdown(f"**🕒 Time:** {start} - {end}")
-    if desc: st.info(f"**Note:** {desc}")
-    else: st.text("No additional notes.")
+def add_recurring_classes(class_data):
+    new_events = []
+    today = datetime.date.today()
+    days_map = {"Monday": 0, "Tuesday": 1, "Wednesday": 2, "Thursday": 3, "Friday": 4, "Saturday": 5, "Sunday": 6}
+    colors = ["#6366F1", "#EC4899", "#10B981", "#F59E0B"]
+    
+    for week in range(4):
+        for i, item in enumerate(class_data):
+            try:
+                target_day_num = days_map.get(item['day'])
+                if target_day_num is None: continue
+                current_week_start = today + datetime.timedelta(weeks=week) - datetime.timedelta(days=today.weekday())
+                class_date = current_week_start + datetime.timedelta(days=target_day_num)
+                color = colors[i % len(colors)]
+                new_events.append({
+                    "title": item['title'],
+                    "start": f"{class_date}T{item['start']}:00",
+                    "end": f"{class_date}T{item['end']}:00",
+                    "color": color, 
+                    "extendedProps": {"description": item.get('description', 'No details'), "color": color}
+                })
+            except: pass
+    return new_events
 
-# --- 5. SIDEBAR ---
+def generate_daily_image(events, target_date_str):
+    W, H = 600, 800
+    img = Image.new('RGB', (W, H), color='#FFFFFF')
+    draw = ImageDraw.Draw(img)
+    try:
+        font_header = ImageFont.truetype("arial.ttf", 40)
+        font_title = ImageFont.truetype("arial.ttf", 28)
+        font_time = ImageFont.truetype("arial.ttf", 18)
+    except:
+        font_header = ImageFont.load_default()
+        font_title = ImageFont.load_default()
+        font_time = ImageFont.load_default()
+
+    # Draw Header
+    draw.rectangle([0, 0, W, 120], fill="#F8F9FC")
+    date_obj = datetime.date.fromisoformat(target_date_str)
+    draw.text((40, 40), date_obj.strftime("%A, %b %d"), fill='#1F2937', font=font_header)
+    
+    todays_events = [e for e in events if e['start'].split('T')[0] == target_date_str]
+    todays_events.sort(key=lambda x: x['start'])
+    
+    y = 150
+    if not todays_events:
+        draw.text((40, y), "No tasks for today.", fill="#64748B", font=font_title)
+    
+    for event in todays_events:
+        color = event.get('extendedProps', {}).get('color', '#6366F1')
+        start = event['start'].split('T')[1][:5]
+        end = event['end'].split('T')[1][:5]
+        
+        # Card Background
+        draw.rectangle([40, y, W-40, y+100], fill="#FFFFFF", outline="#E5E7EB", width=2)
+        # Color Strip
+        draw.rectangle([40, y, 50, y+100], fill=color)
+        
+        draw.text((65, y+15), f"{start} - {end}", fill="#64748B", font=font_time)
+        draw.text((65, y+45), event['title'], fill="#1F2937", font=font_title)
+        
+        y += 120
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+# --- 4. TOP SECTION: HORIZONTAL SLIDER ---
+try:
+    current_view_date = datetime.date.fromisoformat(st.session_state.selected_date)
+except:
+    current_view_date = datetime.date.today()
+
+# Header Area with Download Button
+col1, col2, col3 = st.columns([2, 1, 1])
+with col1:
+    st.markdown(f"### 📅 {current_view_date.strftime('%A, %b %d')}")
+with col2:
+    if st.button("⬅️ Today"):
+        st.session_state.selected_date = datetime.date.today().isoformat()
+        st.rerun()
+with col3:
+    # RE-ADDED DOWNLOAD BUTTON
+    if st.session_state.events:
+        img_data = generate_daily_image(st.session_state.events, st.session_state.selected_date)
+        st.download_button("⬇️ Download Img", data=img_data, file_name=f"schedule_{st.session_state.selected_date}.png", mime="image/png")
+
+# Filter events
+days_events = [e for e in st.session_state.events if e['start'].split('T')[0] == st.session_state.selected_date]
+days_events.sort(key=lambda x: x['start'])
+
+if not days_events:
+    st.info("✨ No tasks scheduled. Enjoy your day!")
+else:
+    # --- HTML GENERATION (Fixed: No Indentation) ---
+    html_content = '<div class="slider-container">'
+    for event in days_events:
+        start = event['start'].split('T')[1][:5]
+        end = event['end'].split('T')[1][:5]
+        title = event['title']
+        desc = event['extendedProps'].get('description', '')
+        color = event.get('extendedProps', {}).get('color', '#6366F1')
+        
+        # We build the string flat to avoid Markdown code-block errors
+        card = f'<div class="task-card" style="border-left-color: {color};">'
+        card += f'<div class="card-time">⏰ {start} - {end}</div>'
+        card += f'<div class="card-title">{title}</div>'
+        card += f'<div class="card-desc">{desc}</div>'
+        card += '</div>'
+        html_content += card
+        
+    html_content += '</div>'
+    st.markdown(html_content, unsafe_allow_html=True)
+
+st.markdown("---")
+
+# --- 5. BOTTOM SECTION: COMPACT CALENDAR ---
 with st.sidebar:
-    st.header("🤖 AI Planner")
-    with st.expander("🔑 API Settings", expanded=not st.session_state.api_key):
-        key_input = st.text_input("Gemini API Key", value=st.session_state.api_key, type="password")
-        if key_input: st.session_state.api_key = key_input
-    with st.expander("📤 Upload Schedule", expanded=True):
+    st.header("⚙️ Settings")
+    
+    with st.expander("🔑 Upload Schedule", expanded=True):
+        st.session_state.api_key = st.text_input("API Key", value=st.session_state.api_key, type="password")
         uploaded_file = st.file_uploader("Upload Image", type=["png", "jpg"])
-        if st.button("Generate Calendar"):
+        if st.button("Generate from Image"):
             if uploaded_file and st.session_state.api_key:
-                with st.spinner("AI is thinking..."):
+                with st.spinner("Analyzing..."):
                     img = Image.open(uploaded_file)
                     data = get_schedule_from_ai(img, st.session_state.api_key)
                     if data:
                         st.session_state.events = add_recurring_classes(data)
-                        st.success("Success!")
                         st.rerun()
-    with st.expander("➕ Add Manual Task"):
+
+    with st.expander("➕ Add Task"):
         t_name = st.text_input("Title")
-        t_desc = st.text_area("Description")
-        t_date = st.date_input("Date")
-        t_time = st.time_input("Time")
+        t_desc = st.text_input("Note")
+        t_date = st.date_input("Date", value=current_view_date)
+        t_time = st.time_input("Start Time")
         if st.button("Save Task"):
-            s_dt = datetime.datetime.combine(t_date, t_time)
-            e_dt = s_dt + datetime.timedelta(hours=1)
+            s_dt = f"{t_date}T{t_time}:00"
             st.session_state.events.append({
-                "title": t_name, "start": s_dt.isoformat(), "end": e_dt.isoformat(),
-                "backgroundColor": "#238636", "extendedProps": {"description": t_desc}
+                "title": t_name, 
+                "start": s_dt, 
+                "end": s_dt, 
+                "color": "#10B981", 
+                "extendedProps": {"description": t_desc, "color": "#10B981"}
             })
+            st.session_state.selected_date = str(t_date)
             st.rerun()
-    if st.button("🗑️ Clear All"):
+            
+    if st.button("🗑️ Reset All"):
         st.session_state.events = []
         st.rerun()
 
-# --- 6. MAIN CONTENT ---
-col1, col2 = st.columns([3, 1])
-with col1: st.title("📅 My Smart Schedule")
-with col2:
-    st.write("") 
-    st.write("") 
-    today_date = datetime.date.today()
-    if st.session_state.events:
-        # --- NEW IMAGE GENERATION CALLED HERE ---
-        img_bytes = generate_daily_image(st.session_state.events, today_date)
-        st.download_button(label="⬇️ Download Today's Schedule", data=img_bytes, file_name=f"schedule_{today_date}.png", mime="image/png")
-
-# RENDER CALENDAR
 calendar_options = {
-    "headerToolbar": {"left": "prev,next today", "center": "title", "right": "dayGridMonth,timeGridWeek"},
-    "initialView": "timeGridWeek", "slotMinTime": "06:00:00", "slotMaxTime": "23:00:00", "height": 650, "eventColor": "#3788d8",
+    "headerToolbar": {"left": "prev,next", "center": "title", "right": "today"},
+    "initialView": "dayGridMonth",
+    "height": 400,
+    "selectable": True,
+    "dateClick": True,
+    "fixedWeekCount": False,
+    "showNonCurrentDates": False,
 }
-state = calendar(events=st.session_state.events, options=calendar_options, callbacks=['eventClick'])
-if state.get("eventClick"):
-    e = state["eventClick"]["event"]
-    show_event_details(e["title"], e.get("start"), e.get("end"), e.get("extendedProps", {}).get("description"))
+
+calendar_state = calendar(events=st.session_state.events, options=calendar_options, callbacks=['dateClick', 'eventClick'])
+
+if calendar_state.get("dateClick"):
+    clicked_date = calendar_state["dateClick"]["date"]
+    if clicked_date != st.session_state.selected_date:
+        st.session_state.selected_date = clicked_date
+        st.rerun()
+
+if calendar_state.get("eventClick"):
+    event_start = calendar_state["eventClick"]["event"]["start"]
+    clicked_date_from_event = event_start.split("T")[0]
+    if clicked_date_from_event != st.session_state.selected_date:
+        st.session_state.selected_date = clicked_date_from_event
+        st.rerun()
