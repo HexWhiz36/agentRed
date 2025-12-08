@@ -21,61 +21,39 @@ st.markdown("""
         color: #1F2937;
     }
     
-    /* Hide Sidebar */
+    /* Hide Default Sidebar */
     [data-testid="stSidebar"] { display: none; }
 
-    /* --- HORIZONTAL SCROLLABLE BUTTONS --- */
-    /* This makes the columns scroll sideways instead of stacking */
-    div[data-testid="column"] {
-        flex: 0 0 auto; /* Don't shrink */
-        width: 300px !important; /* Fixed card width */
-        min-width: 300px !important;
-    }
-    
-    /* The container holding the columns */
-    div[data-testid="stHorizontalBlock"] {
-        flex-wrap: nowrap; /* Force single row */
-        overflow-x: auto; /* Allow scrolling */
-        overflow-y: hidden;
-        padding-bottom: 20px;
-        gap: 20px;
-    }
-    
-    /* Scrollbar Styling */
-    div[data-testid="stHorizontalBlock"]::-webkit-scrollbar { height: 8px; }
-    div[data-testid="stHorizontalBlock"]::-webkit-scrollbar-thumb { background-color: #CBD5E1; border-radius: 10px; }
-
-    /* --- CARD BUTTON STYLING --- */
-    /* We style the standard Streamlit button to look like your Task Card */
-    div[data-testid="stHorizontalBlock"] button {
-        background-color: white;
-        border: 1px solid #E5E7EB;
-        border-left-width: 5px !important; /* Thick color border */
-        border-radius: 16px;
-        padding: 15px 20px;
-        box-shadow: 0 4px 6px rgba(0,0,0,0.05);
-        text-align: left;
-        height: 120px; /* Fixed height for uniformity */
-        width: 100%;
-        transition: transform 0.2s;
+    /* --- HORIZONTAL SLIDER (Original UI) --- */
+    .slider-container {
         display: flex;
-        flex-direction: column;
-        justify-content: center;
-        align-items: flex-start;
+        flex-direction: row;
+        overflow-x: auto;
+        gap: 20px;
+        padding: 10px 5px 20px 5px;
+        margin-bottom: 20px;
+        align-items: stretch;
     }
+    .slider-container::-webkit-scrollbar { height: 6px; }
+    .slider-container::-webkit-scrollbar-thumb { background-color: #CBD5E1; border-radius: 10px; }
+
+    /* --- TASK CARD --- */
+    .task-card {
+        flex: 0 0 auto;
+        width: 300px;
+        background: white;
+        border-radius: 16px;
+        padding: 20px;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        border-left-width: 5px;
+        border-left-style: solid;
+        transition: transform 0.2s;
+    }
+    .task-card:hover { transform: translateY(-3px); }
     
-    div[data-testid="stHorizontalBlock"] button:hover {
-        transform: translateY(-3px);
-        box-shadow: 0 10px 15px rgba(0,0,0,0.1);
-        border-color: #6366F1;
-        z-index: 10;
-    }
-    
-    /* Text inside buttons */
-    div[data-testid="stHorizontalBlock"] button p {
-        line-height: 1.4;
-        font-family: 'Inter', sans-serif;
-    }
+    .card-time { font-size: 13px; color: #64748B; font-weight: 600; margin-bottom: 8px; }
+    .card-title { font-size: 18px; font-weight: 700; color: #1E293B; margin-bottom: 8px; line-height: 1.3; }
+    .card-desc { font-size: 14px; color: #475569; background-color: #F1F5F9; padding: 8px; border-radius: 8px; }
 
     /* --- "JUST CHILL" CARD --- */
     .chill-card {
@@ -91,14 +69,17 @@ st.markdown("""
     .chill-text { font-size: 24px; font-weight: 700; color: #2D3748; }
 
     /* --- CALENDAR --- */
-    #calendar { background: white; border-radius: 20px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 80px; }
+    #calendar { background: white; border-radius: 20px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 50px; }
     .fc-event-title, .fc-event-time { display: none; }
     .fc-daygrid-event { height: 10px !important; width: 10px !important; border-radius: 50% !important; margin: 2px auto !important; cursor: pointer; }
+    .fc-daygrid-day-frame { min-height: 80px !important; cursor: pointer; }
     
-    /* --- FLOATING BUTTONS (Bottom) --- */
+    /* Custom Button Styling */
     .stButton>button {
         border-radius: 12px;
         font-weight: 600;
+        height: 3em;
+        transition: all 0.2s;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -116,23 +97,25 @@ def load_data():
 def save_data(events):
     with open(DB_FILE, "w") as f: json.dump(events, f)
 
+# Initialize State
 if "events" not in st.session_state: st.session_state.events = load_data()
 if "selected_date" not in st.session_state: st.session_state.selected_date = datetime.date.today().isoformat()
 # Ensure IDs exist
 for e in st.session_state.events:
     if "id" not in e: e["id"] = str(uuid.uuid4())
 
+# API Key
 if "api_key" not in st.session_state:
     st.session_state.api_key = st.secrets.get("GOOGLE_API_KEY", "")
 
-# --- 3. LOGIC & HELPERS ---
+# --- 3. HELPER FUNCTIONS ---
 
 def delete_task_callback(event_id):
     """Callback to delete task securely before rerun"""
     # Filter out the task with the given ID
     st.session_state.events = [e for e in st.session_state.events if e.get("id") != event_id]
     save_data(st.session_state.events)
-    # st.toast is a nice way to show small notifications
+    # Toast notification instead of crash
     st.toast("Task Deleted Successfully! 🗑️")
 
 def check_conflict(new_start, new_end, current_events):
@@ -141,6 +124,7 @@ def check_conflict(new_start, new_end, current_events):
     for event in current_events:
         es = datetime.datetime.fromisoformat(event['start'])
         ee = datetime.datetime.fromisoformat(event['end'])
+        # Overlap Logic
         if ns < ee and ne > es:
             return f"⚠️ Conflict with: {event['title']}"
     return None
@@ -221,52 +205,68 @@ def open_upload_modal():
                     save_data(st.session_state.events)
                     st.rerun()
 
-@st.dialog("➕ Add Task")
+@st.dialog("➕ Add New Task")
 def open_add_task_modal():
-    t_title = st.text_input("Title")
-    t_desc = st.text_area("Note")
-    c1, c2 = st.columns(2)
-    with c1: t_date = st.date_input("Date", value=datetime.date.fromisoformat(st.session_state.selected_date))
-    with c2: t_start = st.time_input("Start Time", value=datetime.time(9, 0))
-    t_dur = st.number_input("Duration (hrs)", 0.5, 24.0, 1.0)
+    t_title = st.text_input("Task Title")
+    t_desc = st.text_area("Description")
     
-    if st.button("Save"):
+    col_d1, col_d2 = st.columns(2)
+    with col_d1: t_date = st.date_input("Date", value=datetime.date.fromisoformat(st.session_state.selected_date))
+    with col_d2: t_start = st.time_input("Start Time", value=datetime.time(9, 0))
+    
+    t_duration = st.number_input("Duration (hours)", min_value=0.5, value=1.0, step=0.5)
+    
+    if st.button("Save Task"):
         start_dt = datetime.datetime.combine(t_date, t_start)
-        end_dt = start_dt + datetime.timedelta(hours=t_dur)
-        if check_conflict(start_dt.isoformat(), end_dt.isoformat(), st.session_state.events):
-            st.warning("⚠️ Time Conflict! Click Save again to ignore.")
+        end_dt = start_dt + datetime.timedelta(hours=t_duration)
+        s_iso = start_dt.isoformat()
+        e_iso = end_dt.isoformat()
         
-        st.session_state.events.append({
+        conflict_msg = check_conflict(s_iso, e_iso, st.session_state.events)
+        if conflict_msg:
+            st.warning(conflict_msg)
+            st.info("Click 'Save Task' again to confirm.")
+        
+        new_event = {
             "id": str(uuid.uuid4()),
-            "title": t_title, "start": start_dt.isoformat(), "end": end_dt.isoformat(),
-            "color": "#10B981", "extendedProps": {"description": t_desc, "color": "#10B981"}
-        })
+            "title": t_title,
+            "start": s_iso,
+            "end": e_iso,
+            "color": "#10B981",
+            "extendedProps": {"description": t_desc, "color": "#10B981"}
+        }
+        st.session_state.events.append(new_event)
         save_data(st.session_state.events)
         st.session_state.selected_date = str(t_date)
+        st.success("Task Added!")
         st.rerun()
 
 @st.dialog("Task Details")
 def open_task_details(event_id):
-    # Retrieve the event fresh from state (Safety check)
-    event = next((e for e in st.session_state.events if e["id"] == event_id), None)
+    # Find event safely
+    event = next((e for e in st.session_state.events if e.get("id") == event_id), None)
     
+    # SAFETY CHECK: If event was deleted, stop rendering to avoid white screen
     if not event:
-        st.error("Task not found (already deleted?)")
-        if st.button("Close"): st.rerun()
+        st.rerun()
         return
 
     st.subheader(f"📌 {event['title']}")
-    try:
-        t_str = datetime.datetime.fromisoformat(event['start']).strftime('%I:%M %p')
-        st.write(f"⏰ **{t_str}**")
-    except: pass
     
-    st.info(event['extendedProps'].get('description', ''))
+    try:
+        s_dt = datetime.datetime.fromisoformat(event['start'])
+        time_display = s_dt.strftime("%I:%M %p")
+        date_display = s_dt.strftime("%A, %b %d")
+        st.write(f"**When:** {date_display} at {time_display}")
+    except:
+        st.write(f"**Start:** {event['start']}")
+        
+    desc = event['extendedProps'].get('description', 'No details')
+    st.info(f"**Note:** {desc}")
     
     st.write("---")
     
-    # THE FIX: Use on_click callback so deletion happens BEFORE rerun
-    # This prevents the white screen crash
+    # FIX: Use on_click callback so logic runs BEFORE the UI refresh
     st.button("🗑️ Delete Task", type="primary", on_click=delete_task_callback, args=(event_id,))
 
 # --- 5. MAIN UI ---
@@ -275,7 +275,7 @@ def open_task_details(event_id):
 try: current_view_date = datetime.date.fromisoformat(st.session_state.selected_date)
 except: current_view_date = datetime.date.today()
 
-c1, c2, c3 = st.columns([3, 1, 1])
+c1, c2, c3 = st.columns([2, 1, 1])
 with c1: st.markdown(f"### 📅 {current_view_date.strftime('%A, %b %d')}")
 with c2: 
     if st.button("⬅️ Jump to Today"):
@@ -284,9 +284,9 @@ with c2:
 with c3:
     if st.session_state.events:
         img_data = generate_daily_image(st.session_state.events, st.session_state.selected_date)
-        st.download_button("⬇️ Image", data=img_data, file_name="schedule.png", mime="image/png")
+        st.download_button("⬇️ Image", data=img_data, file_name=f"schedule.png", mime="image/png")
 
-# B. Slider Section (Top)
+# B. Slider Section (Restored Original HTML Slider)
 days_events = [e for e in st.session_state.events if e['start'].split('T')[0] == st.session_state.selected_date]
 days_events.sort(key=lambda x: x['start'])
 
@@ -298,27 +298,21 @@ if not days_events:
     </div>
     """, unsafe_allow_html=True)
 else:
-    # Use standard Streamlit columns, but our CSS forces them to scroll horizontally!
-    cols = st.columns(len(days_events))
-    for i, event in enumerate(days_events):
-        with cols[i]:
-            # Inject dynamic style for border color
-            color = event.get('color', '#6366F1')
-            time_s = event['start'].split('T')[1][:5]
-            
-            # The Label simulates the card content
-            btn_label = f"{time_s}\n\n{event['title']}"
-            
-            # We use a unique key for every button
-            if st.button(btn_label, key=f"top_btn_{event['id']}", use_container_width=True):
-                open_task_details(event["id"])
-            
-            # Helper to inject border color to this specific button
-            # (Note: Streamlit CSS targeting is tricky, so we rely on the generic styling above which uses blue/default borders)
+    html_content = '<div class="slider-container">'
+    for event in days_events:
+        start = event['start'].split('T')[1][:5]
+        end = event['end'].split('T')[1][:5]
+        title = event['title']
+        desc = event['extendedProps'].get('description', '')
+        color = event.get('extendedProps', {}).get('color', '#6366F1')
+        card = f'<div class="task-card" style="border-left-color: {color};"><div class="card-time">⏰ {start} - {end}</div><div class="card-title">{title}</div><div class="card-desc">{desc}</div></div>'
+        html_content += card
+    html_content += '</div>'
+    st.markdown(html_content, unsafe_allow_html=True)
 
 st.write("---")
 
-# C. BUTTONS SECTION (Moved Above Calendar)
+# C. BUTTONS SECTION
 col_btn1, col_btn2 = st.columns([1, 1])
 
 with col_btn1:
@@ -361,12 +355,13 @@ if calendar_state.get("select"):
 
 if calendar_state.get("eventClick"):
     event_payload = calendar_state["eventClick"]["event"]
-    # We need to find the full event data including ID
-    full_event = next((e for e in st.session_state.events if e.get("id") == event_payload.get("id")), None)
+    # Find matching event in our DB
+    found_id = None
+    if "id" in event_payload:
+        found_id = event_payload["id"]
+    else:
+        match = next((e for e in st.session_state.events if e['title'] == event_payload['title'] and e['start'] == event_payload['start']), None)
+        if match: found_id = match["id"]
     
-    # Fallback matching if ID missing (legacy data)
-    if not full_event:
-        full_event = next((e for e in st.session_state.events if e['title'] == event_payload['title'] and e['start'] == event_payload['start']), None)
-        
-    if full_event:
-        open_task_details(full_event["id"])
+    if found_id:
+        open_task_details(found_id)
