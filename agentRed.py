@@ -24,7 +24,7 @@ st.markdown("""
     /* Hide Default Sidebar */
     [data-testid="stSidebar"] { display: none; }
 
-    /* --- HORIZONTAL SLIDER (Original UI) --- */
+    /* --- HORIZONTAL SLIDER (Original) --- */
     .slider-container {
         display: flex;
         flex-direction: row;
@@ -100,7 +100,7 @@ def save_data(events):
 # Initialize State
 if "events" not in st.session_state: st.session_state.events = load_data()
 if "selected_date" not in st.session_state: st.session_state.selected_date = datetime.date.today().isoformat()
-# Ensure IDs exist
+# Ensure IDs exist for legacy data
 for e in st.session_state.events:
     if "id" not in e: e["id"] = str(uuid.uuid4())
 
@@ -111,12 +111,12 @@ if "api_key" not in st.session_state:
 # --- 3. HELPER FUNCTIONS ---
 
 def delete_task_callback(event_id):
-    """Callback to delete task securely before rerun"""
-    # Filter out the task with the given ID
+    """Deletes the task and updates state immediately."""
+    # Filter out the task
     st.session_state.events = [e for e in st.session_state.events if e.get("id") != event_id]
     save_data(st.session_state.events)
-    # Toast notification instead of crash
-    st.toast("Task Deleted Successfully! 🗑️")
+    # Important: We don't need to rerun here, the callback handling does it naturally.
+    st.toast("Task Deleted!")
 
 def check_conflict(new_start, new_end, current_events):
     ns = datetime.datetime.fromisoformat(new_start)
@@ -124,7 +124,6 @@ def check_conflict(new_start, new_end, current_events):
     for event in current_events:
         es = datetime.datetime.fromisoformat(event['start'])
         ee = datetime.datetime.fromisoformat(event['end'])
-        # Overlap Logic
         if ns < ee and ne > es:
             return f"⚠️ Conflict with: {event['title']}"
     return None
@@ -174,7 +173,6 @@ def generate_daily_image(events, target_date_str):
     date_obj = datetime.date.fromisoformat(target_date_str)
     draw.text((40, 40), date_obj.strftime("%A, %b %d"), fill='#1F2937', font=font_header)
     
-    # Simple list rendering
     y = 150
     todays_events = [e for e in events if e['start'].split('T')[0] == target_date_str]
     todays_events.sort(key=lambda x: x['start'])
@@ -209,50 +207,38 @@ def open_upload_modal():
 def open_add_task_modal():
     t_title = st.text_input("Task Title")
     t_desc = st.text_area("Description")
+    c1, c2 = st.columns(2)
+    with c1: t_date = st.date_input("Date", value=datetime.date.fromisoformat(st.session_state.selected_date))
+    with c2: t_start = st.time_input("Start Time", value=datetime.time(9, 0))
+    t_dur = st.number_input("Duration (hrs)", 0.5, 24.0, 1.0)
     
-    col_d1, col_d2 = st.columns(2)
-    with col_d1: t_date = st.date_input("Date", value=datetime.date.fromisoformat(st.session_state.selected_date))
-    with col_d2: t_start = st.time_input("Start Time", value=datetime.time(9, 0))
-    
-    t_duration = st.number_input("Duration (hours)", min_value=0.5, value=1.0, step=0.5)
-    
-    if st.button("Save Task"):
+    if st.button("Save"):
         start_dt = datetime.datetime.combine(t_date, t_start)
-        end_dt = start_dt + datetime.timedelta(hours=t_duration)
-        s_iso = start_dt.isoformat()
-        e_iso = end_dt.isoformat()
+        end_dt = start_dt + datetime.timedelta(hours=t_dur)
+        if check_conflict(start_dt.isoformat(), end_dt.isoformat(), st.session_state.events):
+            st.warning("⚠️ Time Conflict! Click Save again to ignore.")
         
-        conflict_msg = check_conflict(s_iso, e_iso, st.session_state.events)
-        if conflict_msg:
-            st.warning(conflict_msg)
-            st.info("Click 'Save Task' again to confirm.")
-        
-        new_event = {
+        st.session_state.events.append({
             "id": str(uuid.uuid4()),
-            "title": t_title,
-            "start": s_iso,
-            "end": e_iso,
-            "color": "#10B981",
-            "extendedProps": {"description": t_desc, "color": "#10B981"}
-        }
-        st.session_state.events.append(new_event)
+            "title": t_title, "start": start_dt.isoformat(), "end": end_dt.isoformat(),
+            "color": "#10B981", "extendedProps": {"description": t_desc, "color": "#10B981"}
+        })
         save_data(st.session_state.events)
         st.session_state.selected_date = str(t_date)
-        st.success("Task Added!")
         st.rerun()
 
 @st.dialog("Task Details")
 def open_task_details(event_id):
-    # Find event safely
-    event = next((e for e in st.session_state.events if e.get("id") == event_id), None)
+    # Retrieve the event fresh from state
+    # This might return None if it was just deleted
+    event = next((e for e in st.session_state.events if e["id"] == event_id), None)
     
-    # SAFETY CHECK: If event was deleted, stop rendering to avoid white screen
+    # CRITICAL FIX: If event is gone, close dialog immediately.
     if not event:
         st.rerun()
         return
 
     st.subheader(f"📌 {event['title']}")
-    
     try:
         s_dt = datetime.datetime.fromisoformat(event['start'])
         time_display = s_dt.strftime("%I:%M %p")
@@ -266,7 +252,7 @@ def open_task_details(event_id):
     
     st.write("---")
     
-    # FIX: Use on_click callback so logic runs BEFORE the UI refresh
+    # Use callback to handle deletion safely
     st.button("🗑️ Delete Task", type="primary", on_click=delete_task_callback, args=(event_id,))
 
 # --- 5. MAIN UI ---
@@ -286,7 +272,7 @@ with c3:
         img_data = generate_daily_image(st.session_state.events, st.session_state.selected_date)
         st.download_button("⬇️ Image", data=img_data, file_name=f"schedule.png", mime="image/png")
 
-# B. Slider Section (Restored Original HTML Slider)
+# B. Slider Section (Original HTML Cards)
 days_events = [e for e in st.session_state.events if e['start'].split('T')[0] == st.session_state.selected_date]
 days_events.sort(key=lambda x: x['start'])
 
@@ -355,13 +341,20 @@ if calendar_state.get("select"):
 
 if calendar_state.get("eventClick"):
     event_payload = calendar_state["eventClick"]["event"]
-    # Find matching event in our DB
+    
+    # Identify the event ID
     found_id = None
     if "id" in event_payload:
         found_id = event_payload["id"]
     else:
+        # Fallback for old events without IDs
         match = next((e for e in st.session_state.events if e['title'] == event_payload['title'] and e['start'] == event_payload['start']), None)
         if match: found_id = match["id"]
     
-    if found_id:
+    # CRITICAL CHECK: Does this event actually exist in the DB?
+    # This prevents the "White Screen Loop" when the calendar thinks an event exists 
+    # but it was just deleted.
+    exists = any(e['id'] == found_id for e in st.session_state.events)
+    
+    if found_id and exists:
         open_task_details(found_id)
