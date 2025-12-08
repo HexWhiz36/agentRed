@@ -4,6 +4,7 @@ from PIL import Image, ImageDraw, ImageFont
 import json
 import datetime
 import io
+import os
 from streamlit_calendar import calendar
 
 # --- 1. CONFIGURATION & CSS ---
@@ -19,7 +20,7 @@ st.markdown("""
         color: #1F2937;
     }
 
-    /* --- HORIZONTAL SLIDER (The "Side by Side" View) --- */
+    /* --- SLIDER CONTAINER --- */
     .slider-container {
         display: flex;
         flex-direction: row;
@@ -29,92 +30,79 @@ st.markdown("""
         margin-bottom: 20px;
         align-items: stretch;
     }
-    
-    /* Scrollbar styling */
-    .slider-container::-webkit-scrollbar {
-        height: 8px;
-    }
-    .slider-container::-webkit-scrollbar-thumb {
-        background-color: #CBD5E1;
-        border-radius: 10px;
-    }
+    .slider-container::-webkit-scrollbar { height: 8px; }
+    .slider-container::-webkit-scrollbar-thumb { background-color: #CBD5E1; border-radius: 10px; }
 
-    /* --- TASK CARD DESIGN --- */
+    /* --- TASK CARD --- */
     .task-card {
         flex: 0 0 auto;
-        width: 300px; /* Fixed width ensures they sit side-by-side */
+        width: 300px;
         background: white;
         border-radius: 16px;
         padding: 20px;
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
         border-left-width: 5px;
         border-left-style: solid;
         transition: transform 0.2s;
     }
-    .task-card:hover {
-        transform: translateY(-5px);
-        box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
-    }
-    .card-time {
-        font-size: 13px;
-        color: #64748B;
-        font-weight: 600;
-        margin-bottom: 8px;
-        display: flex;
-        align-items: center;
-        gap: 5px;
-    }
-    .card-title {
-        font-size: 18px;
-        font-weight: 700;
-        color: #1E293B;
-        margin-bottom: 8px;
-        line-height: 1.3;
-    }
-    .card-desc {
-        font-size: 14px;
-        color: #475569;
-        line-height: 1.5;
-        background-color: #F1F5F9;
-        padding: 8px;
-        border-radius: 8px;
-    }
+    .task-card:hover { transform: translateY(-5px); }
+    .card-time { font-size: 13px; color: #64748B; font-weight: 600; margin-bottom: 8px; }
+    .card-title { font-size: 18px; font-weight: 700; color: #1E293B; margin-bottom: 8px; line-height: 1.3; }
+    .card-desc { font-size: 14px; color: #475569; background-color: #F1F5F9; padding: 8px; border-radius: 8px; }
 
-    /* --- COMPACT CALENDAR --- */
-    #calendar {
-        background: white;
-        border-radius: 20px;
-        padding: 20px;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-    }
+    /* --- CALENDAR --- */
+    #calendar { background: white; border-radius: 20px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
     .fc-event-title, .fc-event-time { display: none; }
-    .fc-daygrid-event {
-        height: 8px !important;
-        width: 8px !important;
-        border-radius: 50% !important;
-        margin: 2px auto !important;
-    }
+    .fc-daygrid-event { height: 8px !important; width: 8px !important; border-radius: 50% !important; margin: 2px auto !important; }
     .fc-daygrid-day-frame { min-height: 80px !important; cursor: pointer; }
     .stButton>button { border-radius: 12px; font-weight: 600; }
 </style>
 """, unsafe_allow_html=True)
 
-# --- 2. STATE MANAGEMENT ---
-if "events" not in st.session_state: st.session_state.events = []
-if "api_key" not in st.session_state: st.session_state.api_key = ""
+# --- 2. PERSISTENCE FUNCTIONS (Auto-Save) ---
+DB_FILE = "events.json"
+
+def load_data():
+    """Loads events from the local file if it exists."""
+    if os.path.exists(DB_FILE):
+        with open(DB_FILE, "r") as f:
+            try:
+                return json.load(f)
+            except:
+                return []
+    return []
+
+def save_data(events):
+    """Saves events to the local file."""
+    with open(DB_FILE, "w") as f:
+        json.dump(events, f)
+
+# Initialize Session State with Loaded Data
+if "events" not in st.session_state:
+    st.session_state.events = load_data()
+if "api_key" not in st.session_state:
+    st.session_state.api_key = ""
 if "selected_date" not in st.session_state: 
     st.session_state.selected_date = datetime.date.today().isoformat()
 
 # --- 3. HELPER FUNCTIONS ---
 def get_schedule_from_ai(image_data, key):
-    genai.configure(api_key=key)
-    model = genai.GenerativeModel("gemini-2.5-flash")
-    prompt = "Analyze this schedule image. Extract class name, day, start time (24h), and end time (24h). Return ONLY valid JSON list. Example: [{'title': 'Math', 'day': 'Monday', 'start': '10:00', 'end': '11:30'}]"
     try:
+        genai.configure(api_key=key)
+        # Fallback to 1.5-flash if 2.5 is unstable, but sticking to 2.5 as requested
+        model = genai.GenerativeModel("gemini-2.5-flash") 
+        prompt = """
+        Analyze this schedule image. Extract class name, day, start time (24h), and end time (24h). 
+        Return ONLY valid JSON list. 
+        Format: [{"title": "Math", "day": "Monday", "start": "10:00", "end": "11:30"}]
+        """
         response = model.generate_content([prompt, image_data])
+        # Clean response
         text = response.text.replace("```json", "").replace("```", "").strip()
         return json.loads(text)
-    except: return []
+    except Exception as e:
+        st.error(f"AI Error: {e}")
+        return []
 
 def add_recurring_classes(class_data):
     new_events = []
@@ -153,7 +141,6 @@ def generate_daily_image(events, target_date_str):
         font_title = ImageFont.load_default()
         font_time = ImageFont.load_default()
 
-    # Draw Header
     draw.rectangle([0, 0, W, 120], fill="#F8F9FC")
     date_obj = datetime.date.fromisoformat(target_date_str)
     draw.text((40, 40), date_obj.strftime("%A, %b %d"), fill='#1F2937', font=font_header)
@@ -169,28 +156,21 @@ def generate_daily_image(events, target_date_str):
         color = event.get('extendedProps', {}).get('color', '#6366F1')
         start = event['start'].split('T')[1][:5]
         end = event['end'].split('T')[1][:5]
-        
-        # Card Background
         draw.rectangle([40, y, W-40, y+100], fill="#FFFFFF", outline="#E5E7EB", width=2)
-        # Color Strip
         draw.rectangle([40, y, 50, y+100], fill=color)
-        
         draw.text((65, y+15), f"{start} - {end}", fill="#64748B", font=font_time)
         draw.text((65, y+45), event['title'], fill="#1F2937", font=font_title)
-        
         y += 120
-
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
 
-# --- 4. TOP SECTION: HORIZONTAL SLIDER ---
+# --- 4. TOP SECTION: SLIDER & HEADER ---
 try:
     current_view_date = datetime.date.fromisoformat(st.session_state.selected_date)
 except:
     current_view_date = datetime.date.today()
 
-# Header Area with Download Button
 col1, col2, col3 = st.columns([2, 1, 1])
 with col1:
     st.markdown(f"### 📅 {current_view_date.strftime('%A, %b %d')}")
@@ -199,19 +179,16 @@ with col2:
         st.session_state.selected_date = datetime.date.today().isoformat()
         st.rerun()
 with col3:
-    # RE-ADDED DOWNLOAD BUTTON
     if st.session_state.events:
         img_data = generate_daily_image(st.session_state.events, st.session_state.selected_date)
         st.download_button("⬇️ Download Img", data=img_data, file_name=f"schedule_{st.session_state.selected_date}.png", mime="image/png")
 
-# Filter events
 days_events = [e for e in st.session_state.events if e['start'].split('T')[0] == st.session_state.selected_date]
 days_events.sort(key=lambda x: x['start'])
 
 if not days_events:
-    st.info("✨ No tasks scheduled. Enjoy your day!")
+    st.info("✨ No tasks scheduled.")
 else:
-    # --- HTML GENERATION (Fixed: No Indentation) ---
     html_content = '<div class="slider-container">'
     for event in days_events:
         start = event['start'].split('T')[1][:5]
@@ -220,33 +197,41 @@ else:
         desc = event['extendedProps'].get('description', '')
         color = event.get('extendedProps', {}).get('color', '#6366F1')
         
-        # We build the string flat to avoid Markdown code-block errors
         card = f'<div class="task-card" style="border-left-color: {color};">'
         card += f'<div class="card-time">⏰ {start} - {end}</div>'
         card += f'<div class="card-title">{title}</div>'
         card += f'<div class="card-desc">{desc}</div>'
         card += '</div>'
         html_content += card
-        
     html_content += '</div>'
     st.markdown(html_content, unsafe_allow_html=True)
 
 st.markdown("---")
 
-# --- 5. BOTTOM SECTION: COMPACT CALENDAR ---
+# --- 5. BOTTOM SECTION: CONTROLS & CALENDAR ---
 with st.sidebar:
     st.header("⚙️ Settings")
     
     with st.expander("🔑 Upload Schedule", expanded=True):
+        # NOTE: Pass 'type="password"' so it hides characters
         st.session_state.api_key = st.text_input("API Key", value=st.session_state.api_key, type="password")
         uploaded_file = st.file_uploader("Upload Image", type=["png", "jpg"])
+        
         if st.button("Generate from Image"):
-            if uploaded_file and st.session_state.api_key:
+            if not st.session_state.api_key:
+                st.error("❌ Please enter API Key first.")
+            elif not uploaded_file:
+                st.error("❌ Please upload an image.")
+            else:
                 with st.spinner("Analyzing..."):
                     img = Image.open(uploaded_file)
                     data = get_schedule_from_ai(img, st.session_state.api_key)
                     if data:
-                        st.session_state.events = add_recurring_classes(data)
+                        new_events = add_recurring_classes(data)
+                        st.session_state.events = new_events
+                        # AUTO SAVE HERE
+                        save_data(st.session_state.events)
+                        st.success("✅ Success! Schedule Saved.")
                         st.rerun()
 
     with st.expander("➕ Add Task"):
@@ -263,11 +248,14 @@ with st.sidebar:
                 "color": "#10B981", 
                 "extendedProps": {"description": t_desc, "color": "#10B981"}
             })
+            # AUTO SAVE HERE
+            save_data(st.session_state.events)
             st.session_state.selected_date = str(t_date)
             st.rerun()
             
     if st.button("🗑️ Reset All"):
         st.session_state.events = []
+        save_data([]) # Clear the file
         st.rerun()
 
 calendar_options = {
