@@ -13,44 +13,15 @@ st.set_page_config(page_title="Task Slider App", page_icon="📆", layout="wide"
 st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-    
-    html, body, [class*="css"] {
-        font-family: 'Inter', sans-serif;
-        background-color: #F8F9FC;
-        color: #1F2937;
-    }
-
-    /* --- SLIDER CONTAINER --- */
-    .slider-container {
-        display: flex;
-        flex-direction: row;
-        overflow-x: auto;
-        gap: 20px;
-        padding: 10px 5px 20px 5px;
-        margin-bottom: 20px;
-        align-items: stretch;
-    }
+    html, body, [class*="css"] { font-family: 'Inter', sans-serif; background-color: #F8F9FC; color: #1F2937; }
+    .slider-container { display: flex; flex-direction: row; overflow-x: auto; gap: 20px; padding: 10px 5px 20px 5px; margin-bottom: 20px; align-items: stretch; }
     .slider-container::-webkit-scrollbar { height: 8px; }
     .slider-container::-webkit-scrollbar-thumb { background-color: #CBD5E1; border-radius: 10px; }
-
-    /* --- TASK CARD --- */
-    .task-card {
-        flex: 0 0 auto;
-        width: 300px;
-        background: white;
-        border-radius: 16px;
-        padding: 20px;
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-        border-left-width: 5px;
-        border-left-style: solid;
-        transition: transform 0.2s;
-    }
+    .task-card { flex: 0 0 auto; width: 300px; background: white; border-radius: 16px; padding: 20px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); border-left-width: 5px; border-left-style: solid; transition: transform 0.2s; }
     .task-card:hover { transform: translateY(-5px); }
     .card-time { font-size: 13px; color: #64748B; font-weight: 600; margin-bottom: 8px; }
     .card-title { font-size: 18px; font-weight: 700; color: #1E293B; margin-bottom: 8px; line-height: 1.3; }
     .card-desc { font-size: 14px; color: #475569; background-color: #F1F5F9; padding: 8px; border-radius: 8px; }
-
-    /* --- CALENDAR --- */
     #calendar { background: white; border-radius: 20px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
     .fc-event-title, .fc-event-time { display: none; }
     .fc-daygrid-event { height: 8px !important; width: 8px !important; border-radius: 50% !important; margin: 2px auto !important; }
@@ -59,45 +30,37 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# --- 2. PERSISTENCE FUNCTIONS (Auto-Save) ---
+# --- 2. PERSISTENCE FUNCTIONS ---
 DB_FILE = "events.json"
 
 def load_data():
-    """Loads events from the local file if it exists."""
     if os.path.exists(DB_FILE):
         with open(DB_FILE, "r") as f:
-            try:
-                return json.load(f)
-            except:
-                return []
+            try: return json.load(f)
+            except: return []
     return []
 
 def save_data(events):
-    """Saves events to the local file."""
-    with open(DB_FILE, "w") as f:
-        json.dump(events, f)
+    with open(DB_FILE, "w") as f: json.dump(events, f)
 
-# Initialize Session State with Loaded Data
-if "events" not in st.session_state:
-    st.session_state.events = load_data()
+# --- 3. SESSION STATE & SECRET HANDLING ---
+if "events" not in st.session_state: st.session_state.events = load_data()
+if "selected_date" not in st.session_state: st.session_state.selected_date = datetime.date.today().isoformat()
+
+# AUTOMATICALLY LOAD API KEY FROM SECRETS
 if "api_key" not in st.session_state:
-    st.session_state.api_key = ""
-if "selected_date" not in st.session_state: 
-    st.session_state.selected_date = datetime.date.today().isoformat()
+    if "GOOGLE_API_KEY" in st.secrets:
+        st.session_state.api_key = st.secrets["GOOGLE_API_KEY"]
+    else:
+        st.session_state.api_key = ""
 
-# --- 3. HELPER FUNCTIONS ---
+# --- 4. HELPER FUNCTIONS ---
 def get_schedule_from_ai(image_data, key):
     try:
         genai.configure(api_key=key)
-        # Fallback to 1.5-flash if 2.5 is unstable, but sticking to 2.5 as requested
         model = genai.GenerativeModel("gemini-2.5-flash") 
-        prompt = """
-        Analyze this schedule image. Extract class name, day, start time (24h), and end time (24h). 
-        Return ONLY valid JSON list. 
-        Format: [{"title": "Math", "day": "Monday", "start": "10:00", "end": "11:30"}]
-        """
+        prompt = "Analyze this schedule image. Extract class name, day, start time (24h), and end time (24h). Return ONLY valid JSON list. Example: [{'title': 'Math', 'day': 'Monday', 'start': '10:00', 'end': '11:30'}]"
         response = model.generate_content([prompt, image_data])
-        # Clean response
         text = response.text.replace("```json", "").replace("```", "").strip()
         return json.loads(text)
     except Exception as e:
@@ -109,7 +72,6 @@ def add_recurring_classes(class_data):
     today = datetime.date.today()
     days_map = {"Monday": 0, "Tuesday": 1, "Wednesday": 2, "Thursday": 3, "Friday": 4, "Saturday": 5, "Sunday": 6}
     colors = ["#6366F1", "#EC4899", "#10B981", "#F59E0B"]
-    
     for week in range(4):
         for i, item in enumerate(class_data):
             try:
@@ -140,18 +102,13 @@ def generate_daily_image(events, target_date_str):
         font_header = ImageFont.load_default()
         font_title = ImageFont.load_default()
         font_time = ImageFont.load_default()
-
     draw.rectangle([0, 0, W, 120], fill="#F8F9FC")
     date_obj = datetime.date.fromisoformat(target_date_str)
     draw.text((40, 40), date_obj.strftime("%A, %b %d"), fill='#1F2937', font=font_header)
-    
     todays_events = [e for e in events if e['start'].split('T')[0] == target_date_str]
     todays_events.sort(key=lambda x: x['start'])
-    
     y = 150
-    if not todays_events:
-        draw.text((40, y), "No tasks for today.", fill="#64748B", font=font_title)
-    
+    if not todays_events: draw.text((40, y), "No tasks for today.", fill="#64748B", font=font_title)
     for event in todays_events:
         color = event.get('extendedProps', {}).get('color', '#6366F1')
         start = event['start'].split('T')[1][:5]
@@ -165,15 +122,12 @@ def generate_daily_image(events, target_date_str):
     img.save(buf, format="PNG")
     return buf.getvalue()
 
-# --- 4. TOP SECTION: SLIDER & HEADER ---
-try:
-    current_view_date = datetime.date.fromisoformat(st.session_state.selected_date)
-except:
-    current_view_date = datetime.date.today()
+# --- 5. UI LAYOUT ---
+try: current_view_date = datetime.date.fromisoformat(st.session_state.selected_date)
+except: current_view_date = datetime.date.today()
 
 col1, col2, col3 = st.columns([2, 1, 1])
-with col1:
-    st.markdown(f"### 📅 {current_view_date.strftime('%A, %b %d')}")
+with col1: st.markdown(f"### 📅 {current_view_date.strftime('%A, %b %d')}")
 with col2:
     if st.button("⬅️ Today"):
         st.session_state.selected_date = datetime.date.today().isoformat()
@@ -196,32 +150,28 @@ else:
         title = event['title']
         desc = event['extendedProps'].get('description', '')
         color = event.get('extendedProps', {}).get('color', '#6366F1')
-        
-        card = f'<div class="task-card" style="border-left-color: {color};">'
-        card += f'<div class="card-time">⏰ {start} - {end}</div>'
-        card += f'<div class="card-title">{title}</div>'
-        card += f'<div class="card-desc">{desc}</div>'
-        card += '</div>'
+        card = f'<div class="task-card" style="border-left-color: {color};"><div class="card-time">⏰ {start} - {end}</div><div class="card-title">{title}</div><div class="card-desc">{desc}</div></div>'
         html_content += card
     html_content += '</div>'
     st.markdown(html_content, unsafe_allow_html=True)
 
 st.markdown("---")
 
-# --- 5. BOTTOM SECTION: CONTROLS & CALENDAR ---
 with st.sidebar:
     st.header("⚙️ Settings")
     
+    # LOGIC CHANGE: Only ask for Key if not found in Secrets
+    if not st.session_state.api_key:
+        st.warning("⚠️ API Key not found in Secrets.")
+        st.session_state.api_key = st.text_input("Enter Gemini API Key", type="password")
+    else:
+        st.success("✅ API Key loaded securely.")
+
     with st.expander("🔑 Upload Schedule", expanded=True):
-        # NOTE: Pass 'type="password"' so it hides characters
-        st.session_state.api_key = st.text_input("API Key", value=st.session_state.api_key, type="password")
         uploaded_file = st.file_uploader("Upload Image", type=["png", "jpg"])
-        
         if st.button("Generate from Image"):
-            if not st.session_state.api_key:
-                st.error("❌ Please enter API Key first.")
-            elif not uploaded_file:
-                st.error("❌ Please upload an image.")
+            if not st.session_state.api_key: st.error("❌ No API Key.")
+            elif not uploaded_file: st.error("❌ No Image.")
             else:
                 with st.spinner("Analyzing..."):
                     img = Image.open(uploaded_file)
@@ -229,9 +179,8 @@ with st.sidebar:
                     if data:
                         new_events = add_recurring_classes(data)
                         st.session_state.events = new_events
-                        # AUTO SAVE HERE
                         save_data(st.session_state.events)
-                        st.success("✅ Success! Schedule Saved.")
+                        st.success("✅ Saved.")
                         st.rerun()
 
     with st.expander("➕ Add Task"):
@@ -241,44 +190,24 @@ with st.sidebar:
         t_time = st.time_input("Start Time")
         if st.button("Save Task"):
             s_dt = f"{t_date}T{t_time}:00"
-            st.session_state.events.append({
-                "title": t_name, 
-                "start": s_dt, 
-                "end": s_dt, 
-                "color": "#10B981", 
-                "extendedProps": {"description": t_desc, "color": "#10B981"}
-            })
-            # AUTO SAVE HERE
+            st.session_state.events.append({"title": t_name, "start": s_dt, "end": s_dt, "color": "#10B981", "extendedProps": {"description": t_desc, "color": "#10B981"}})
             save_data(st.session_state.events)
             st.session_state.selected_date = str(t_date)
             st.rerun()
             
     if st.button("🗑️ Reset All"):
         st.session_state.events = []
-        save_data([]) # Clear the file
+        save_data([])
         st.rerun()
 
-calendar_options = {
-    "headerToolbar": {"left": "prev,next", "center": "title", "right": "today"},
-    "initialView": "dayGridMonth",
-    "height": 400,
-    "selectable": True,
-    "dateClick": True,
-    "fixedWeekCount": False,
-    "showNonCurrentDates": False,
-}
-
+calendar_options = { "headerToolbar": {"left": "prev,next", "center": "title", "right": "today"}, "initialView": "dayGridMonth", "height": 400, "selectable": True, "dateClick": True, "fixedWeekCount": False, "showNonCurrentDates": False }
 calendar_state = calendar(events=st.session_state.events, options=calendar_options, callbacks=['dateClick', 'eventClick'])
-
 if calendar_state.get("dateClick"):
-    clicked_date = calendar_state["dateClick"]["date"]
+    if calendar_state["dateClick"]["date"] != st.session_state.selected_date:
+        st.session_state.selected_date = calendar_state["dateClick"]["date"]
+        st.rerun()
+if calendar_state.get("eventClick"):
+    clicked_date = calendar_state["eventClick"]["event"]["start"].split("T")[0]
     if clicked_date != st.session_state.selected_date:
         st.session_state.selected_date = clicked_date
-        st.rerun()
-
-if calendar_state.get("eventClick"):
-    event_start = calendar_state["eventClick"]["event"]["start"]
-    clicked_date_from_event = event_start.split("T")[0]
-    if clicked_date_from_event != st.session_state.selected_date:
-        st.session_state.selected_date = clicked_date_from_event
         st.rerun()
