@@ -13,15 +13,58 @@ st.set_page_config(page_title="Task Slider App", page_icon="📆", layout="wide"
 st.markdown("""
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-    html, body, [class*="css"] { font-family: 'Inter', sans-serif; background-color: #F8F9FC; color: #1F2937; }
-    .slider-container { display: flex; flex-direction: row; overflow-x: auto; gap: 20px; padding: 10px 5px 20px 5px; margin-bottom: 20px; align-items: stretch; }
+    
+    html, body, [class*="css"] {
+        font-family: 'Inter', sans-serif;
+        background-color: #F8F9FC;
+        color: #1F2937;
+    }
+
+    /* --- HORIZONTAL SLIDER --- */
+    .slider-container {
+        display: flex;
+        flex-direction: row;
+        overflow-x: auto;
+        gap: 20px;
+        padding: 10px 5px 20px 5px;
+        margin-bottom: 20px;
+        align-items: stretch;
+    }
     .slider-container::-webkit-scrollbar { height: 8px; }
     .slider-container::-webkit-scrollbar-thumb { background-color: #CBD5E1; border-radius: 10px; }
-    .task-card { flex: 0 0 auto; width: 300px; background: white; border-radius: 16px; padding: 20px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); border-left-width: 5px; border-left-style: solid; transition: transform 0.2s; }
+
+    /* --- TASK CARD --- */
+    .task-card {
+        flex: 0 0 auto;
+        width: 300px;
+        background: white;
+        border-radius: 16px;
+        padding: 20px;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        border-left-width: 5px;
+        border-left-style: solid;
+        transition: transform 0.2s;
+    }
     .task-card:hover { transform: translateY(-5px); }
+    
     .card-time { font-size: 13px; color: #64748B; font-weight: 600; margin-bottom: 8px; }
     .card-title { font-size: 18px; font-weight: 700; color: #1E293B; margin-bottom: 8px; line-height: 1.3; }
     .card-desc { font-size: 14px; color: #475569; background-color: #F1F5F9; padding: 8px; border-radius: 8px; }
+
+    /* --- "JUST CHILL" CARD --- */
+    .chill-card {
+        width: 100%;
+        background: linear-gradient(135deg, #a8edea 0%, #fed6e3 100%);
+        border-radius: 20px;
+        padding: 40px;
+        text-align: center;
+        color: #4A5568;
+        box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+    }
+    .chill-emoji { font-size: 40px; margin-bottom: 10px; display: block; }
+    .chill-text { font-size: 24px; font-weight: 700; color: #2D3748; }
+
+    /* --- CALENDAR --- */
     #calendar { background: white; border-radius: 20px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
     .fc-event-title, .fc-event-time { display: none; }
     .fc-daygrid-event { height: 8px !important; width: 8px !important; border-radius: 50% !important; margin: 2px auto !important; }
@@ -30,7 +73,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# --- 2. PERSISTENCE FUNCTIONS ---
+# --- 2. DATA PERSISTENCE (Auto-Save) ---
 DB_FILE = "events.json"
 
 def load_data():
@@ -43,18 +86,18 @@ def load_data():
 def save_data(events):
     with open(DB_FILE, "w") as f: json.dump(events, f)
 
-# --- 3. SESSION STATE & SECRET HANDLING ---
+# Initialize State
 if "events" not in st.session_state: st.session_state.events = load_data()
 if "selected_date" not in st.session_state: st.session_state.selected_date = datetime.date.today().isoformat()
 
-# AUTOMATICALLY LOAD API KEY FROM SECRETS
+# Load API Key from Secrets or Session
 if "api_key" not in st.session_state:
     if "GOOGLE_API_KEY" in st.secrets:
         st.session_state.api_key = st.secrets["GOOGLE_API_KEY"]
     else:
         st.session_state.api_key = ""
 
-# --- 4. HELPER FUNCTIONS ---
+# --- 3. HELPER FUNCTIONS ---
 def get_schedule_from_ai(image_data, key):
     try:
         genai.configure(api_key=key)
@@ -108,7 +151,7 @@ def generate_daily_image(events, target_date_str):
     todays_events = [e for e in events if e['start'].split('T')[0] == target_date_str]
     todays_events.sort(key=lambda x: x['start'])
     y = 150
-    if not todays_events: draw.text((40, y), "No tasks for today.", fill="#64748B", font=font_title)
+    if not todays_events: draw.text((40, y), "No tasks today! Just chill.", fill="#64748B", font=font_title)
     for event in todays_events:
         color = event.get('extendedProps', {}).get('color', '#6366F1')
         start = event['start'].split('T')[1][:5]
@@ -122,7 +165,7 @@ def generate_daily_image(events, target_date_str):
     img.save(buf, format="PNG")
     return buf.getvalue()
 
-# --- 5. UI LAYOUT ---
+# --- 4. TOP SECTION: SLIDER ---
 try: current_view_date = datetime.date.fromisoformat(st.session_state.selected_date)
 except: current_view_date = datetime.date.today()
 
@@ -137,11 +180,19 @@ with col3:
         img_data = generate_daily_image(st.session_state.events, st.session_state.selected_date)
         st.download_button("⬇️ Download Img", data=img_data, file_name=f"schedule_{st.session_state.selected_date}.png", mime="image/png")
 
+# Filter Events
 days_events = [e for e in st.session_state.events if e['start'].split('T')[0] == st.session_state.selected_date]
 days_events.sort(key=lambda x: x['start'])
 
+# RENDER TASKS OR "CHILL" MESSAGE
 if not days_events:
-    st.info("✨ No tasks scheduled.")
+    # Custom HTML for the "Chill" card
+    st.markdown("""
+    <div class="chill-card">
+        <span class="chill-emoji">😎</span>
+        <div class="chill-text">No tasks! Just chill.</div>
+    </div>
+    """, unsafe_allow_html=True)
 else:
     html_content = '<div class="slider-container">'
     for event in days_events:
@@ -150,6 +201,7 @@ else:
         title = event['title']
         desc = event['extendedProps'].get('description', '')
         color = event.get('extendedProps', {}).get('color', '#6366F1')
+        
         card = f'<div class="task-card" style="border-left-color: {color};"><div class="card-time">⏰ {start} - {end}</div><div class="card-title">{title}</div><div class="card-desc">{desc}</div></div>'
         html_content += card
     html_content += '</div>'
@@ -157,15 +209,15 @@ else:
 
 st.markdown("---")
 
+# --- 5. SIDEBAR & CALENDAR ---
 with st.sidebar:
     st.header("⚙️ Settings")
     
-    # LOGIC CHANGE: Only ask for Key if not found in Secrets
     if not st.session_state.api_key:
-        st.warning("⚠️ API Key not found in Secrets.")
+        st.warning("⚠️ No API Key found.")
         st.session_state.api_key = st.text_input("Enter Gemini API Key", type="password")
     else:
-        st.success("✅ API Key loaded securely.")
+        st.success("✅ API Key Ready")
 
     with st.expander("🔑 Upload Schedule", expanded=True):
         uploaded_file = st.file_uploader("Upload Image", type=["png", "jpg"])
@@ -202,6 +254,7 @@ with st.sidebar:
 
 calendar_options = { "headerToolbar": {"left": "prev,next", "center": "title", "right": "today"}, "initialView": "dayGridMonth", "height": 400, "selectable": True, "dateClick": True, "fixedWeekCount": False, "showNonCurrentDates": False }
 calendar_state = calendar(events=st.session_state.events, options=calendar_options, callbacks=['dateClick', 'eventClick'])
+
 if calendar_state.get("dateClick"):
     if calendar_state["dateClick"]["date"] != st.session_state.selected_date:
         st.session_state.selected_date = calendar_state["dateClick"]["date"]
@@ -211,3 +264,5 @@ if calendar_state.get("eventClick"):
     if clicked_date != st.session_state.selected_date:
         st.session_state.selected_date = clicked_date
         st.rerun()
+
+
